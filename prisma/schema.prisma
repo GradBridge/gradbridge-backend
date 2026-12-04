@@ -1,0 +1,358 @@
+// GradShark schema. Generated from API_CONTRACT.md section 4 (response types).
+// Enums are stored as strings and validated in code (src/common/enums.ts), so the
+// same schema works on SQLite (dev) and PostgreSQL (later) without changes.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ---------- Accounts ----------
+model User {
+  id          String   @id @default(uuid())
+  name        String
+  email       String   @unique
+  role        String // student | doctor | company | admin
+  status      String   @default("active") // active | invited | suspended
+  department  String?
+  companyId   String?
+  preferences Json?
+  createdAt   DateTime @default(now())
+
+  company       Company?       @relation(fields: [companyId], references: [id])
+  sessions      Session[]
+  memberships   Membership[]
+  supervises    Project[]      @relation("Supervisor")
+  notifications Notification[]
+}
+
+model Company {
+  id                 String    @id @default(uuid())
+  name               String
+  domain             String
+  workEmail          String
+  registrationNumber String
+  website            String
+  status             String    @default("unverified") // unverified | verified | rejected
+  jobFairs           Json
+  about              String    @default("")
+  verifiedAt         DateTime?
+
+  users      User[]
+  challenges Challenge[]
+}
+
+model Session {
+  tokenHash String   @id
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model OtpChallenge {
+  email          String    @id
+  codeHash       String
+  expiresAt      DateTime
+  lastSentAt     DateTime
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+}
+
+// ---------- Projects ----------
+model Project {
+  id               String    @id @default(uuid())
+  name             String
+  field            String
+  readiness        String    @default("idea")
+  status           String    @default("in_progress")
+  privacy          String    @default("private")
+  department       String
+  description      String?
+  problem          String    @default("")
+  solution         String    @default("")
+  results          Json
+  technologies     Json
+  supervisorId     String
+  /// Internal: the doctor named in supervisorId declined; they lose access until the leader gets a new supervisor accepted.
+  supervisorDeclined Boolean  @default(false)
+  evidence         Json
+  academicYear     String
+  createdAt        DateTime  @default(now())
+  finalSubmittedAt DateTime?
+  finalSummary     String?
+  defendedAt       DateTime?
+  publishedAt      DateTime?
+  review           Json? // ReviewRecord
+
+  supervisor User           @relation("Supervisor", fields: [supervisorId], references: [id])
+  team       Team?
+  draft      WizardDraft?
+  defense    DefenseResult?
+}
+
+model WizardDraft {
+  projectId String   @id
+  step      Int      @default(1)
+  savedAt   DateTime
+  data      Json // problem, solution, results, technologies, field, readiness, evidence, privacy, consent
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model DefenseResult {
+  id           String   @id @default(uuid())
+  projectId    String   @unique
+  date         DateTime
+  result       String // passed | passed_with_notes | failed
+  notes        String
+  recordedById String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+// ---------- Teams ----------
+model Team {
+  id                 String   @id @default(uuid())
+  name               String
+  projectId          String   @unique
+  joinCode           String   @unique
+  joinCodeExpiresAt  DateTime
+  joinCodeDisabled   Boolean  @default(false)
+  maxSize            Int      @default(5)
+  startDate          DateTime
+  endDate            DateTime
+
+  project   Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  members   Membership[]
+  tasks     Task[]
+  reports   WeeklyReport[]
+  messages  ChatMessage[]
+  questions Question[]
+}
+
+model Membership {
+  id        String   @id @default(uuid())
+  teamId    String
+  studentId String
+  state     String   @default("pending") // pending | active | rejected | removed
+  isLeader  Boolean  @default(false)
+  joinedAt  DateTime @default(now())
+
+  team    Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  student User @relation(fields: [studentId], references: [id])
+
+  @@index([studentId])
+  @@index([teamId])
+}
+
+model SupervisionRequest {
+  id        String   @id @default(uuid())
+  projectId String
+  teamId    String
+  doctorId  String
+  status    String   @default("pending") // pending | accepted | declined
+  reason    String?
+  createdAt DateTime @default(now())
+}
+
+model Meeting {
+  id           String  @id @default(uuid())
+  teamId       String  @unique
+  doctorId     String
+  day          Int
+  time         String
+  location     String
+  repeatWeekly Boolean
+  reminder     String
+}
+
+// ---------- Workspace ----------
+model Task {
+  id             String    @id @default(uuid())
+  teamId         String
+  phase          String
+  title          String
+  description    String    @default("")
+  startDate      DateTime
+  dueDate        DateTime
+  status         String    @default("todo") // todo | in_progress | done
+  isLate         Boolean   @default(false)
+  assigneeId     String?
+  completionNote String?
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId])
+}
+
+model WeeklyReport {
+  id           String   @id @default(uuid())
+  teamId       String
+  authorId     String
+  weekOf       DateTime
+  completed    Json
+  next         String
+  blockers     String   @default("")
+  sentAt       DateTime @default(now())
+  readByDoctor Boolean  @default(false)
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId])
+}
+
+model ChatMessage {
+  id         String   @id @default(uuid())
+  teamId     String
+  authorId   String
+  authorName String
+  body       String
+  sentAt     DateTime @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId])
+}
+
+model Question {
+  id         String   @id @default(uuid())
+  teamId     String
+  authorId   String
+  authorName String
+  title      String
+  body       String
+  status     String   @default("open") // open | answered
+  createdAt  DateTime @default(now())
+
+  team    Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  answers Answer[]
+
+  @@index([teamId])
+}
+
+model Answer {
+  id         String   @id @default(uuid())
+  questionId String
+  authorId   String
+  authorName String
+  body       String
+  at         DateTime @default(now())
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+}
+
+// ---------- Companies, challenges, events (later rounds; schema is ready) ----------
+model ContactRequest {
+  id                 String    @id @default(uuid())
+  companyId          String
+  projectId          String
+  message            String
+  status             String    @default("pending")
+  createdAt          DateTime  @default(now())
+  studentRespondedAt DateTime?
+  decidedAt          DateTime?
+}
+
+model SavedProject {
+  companyId String
+  projectId String
+
+  @@id([companyId, projectId])
+}
+
+model Challenge {
+  id          String   @id @default(uuid())
+  companyId   String
+  title       String
+  description String
+  deadline    DateTime
+  status      String   @default("pending_review") // pending_review | published | rejected | closed
+  reason      String?
+  createdAt   DateTime @default(now())
+
+  company   Company    @relation(fields: [companyId], references: [id])
+  proposals Proposal[]
+}
+
+model Proposal {
+  id          String   @id @default(uuid())
+  challengeId String
+  teamId      String
+  studentId   String
+  teamName    String
+  text        String
+  projectId   String?
+  createdAt   DateTime @default(now())
+
+  challenge Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+}
+
+model AppEvent {
+  id              String  @id @default(uuid())
+  type            String // defense | job_fair
+  title           String
+  date            DateTime
+  location        String
+  openToCompanies Boolean @default(false)
+  active          Boolean @default(true)
+
+  slots    JobFairSlot[]
+  projects EventProject[]
+}
+
+model JobFairSlot {
+  id        String  @id @default(uuid())
+  eventId   String
+  time      String
+  companyId String?
+
+  event AppEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+}
+
+model EventProject {
+  eventId   String
+  projectId String
+  qrToken   String  @unique
+  attended  Boolean @default(false)
+  /// Internal: keeps the project order of an event stable (seed order, then the order projects were added).
+  position  Int     @default(0)
+
+  event AppEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, projectId])
+}
+
+// ---------- Platform ----------
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  type      String
+  title     String
+  body      String
+  link      String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model AuditEntry {
+  id        String   @id @default(uuid())
+  actorId   String
+  actorName String
+  action    String
+  target    String
+  at        DateTime @default(now())
+}
